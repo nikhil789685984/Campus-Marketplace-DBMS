@@ -12,6 +12,8 @@ CREATE PROCEDURE sp_place_order_item(
 BEGIN
     DECLARE v_status ENUM('PENDING','CONFIRMED','CANCELLED');
     DECLARE v_customer_id INT;
+    DECLARE v_old_total DECIMAL(12,2);
+    DECLARE v_row_count INT DEFAULT 0;
     DECLARE v_tier ENUM('STANDARD','SILVER','GOLD');
     DECLARE v_price DECIMAL(10,2);
     DECLARE v_stock INT;
@@ -35,20 +37,22 @@ BEGIN
     END IF;
 
     START TRANSACTION;
-    SELECT status,customer_id INTO v_status,v_customer_id
-    FROM orders WHERE order_id=p_order_id FOR UPDATE;
-    IF v_status IS NULL THEN
+    SELECT COUNT(*) INTO v_row_count FROM orders WHERE order_id=p_order_id;
+    IF v_row_count=0 THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Order ID does not exist';
     END IF;
+    SELECT status,customer_id,total_amount INTO v_status,v_customer_id,v_old_total
+    FROM orders WHERE order_id=p_order_id FOR UPDATE;
     IF v_status='CANCELLED' THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Cannot add items to a CANCELLED order';
     END IF;
 
-    SELECT unit_price,stock_qty INTO v_price,v_stock
-    FROM products WHERE product_id=p_product_id FOR UPDATE;
-    IF v_price IS NULL THEN
+    SELECT COUNT(*) INTO v_row_count FROM products WHERE product_id=p_product_id;
+    IF v_row_count=0 THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Product ID does not exist';
     END IF;
+    SELECT unit_price,stock_qty INTO v_price,v_stock
+    FROM products WHERE product_id=p_product_id FOR UPDATE;
     IF v_stock<p_quantity THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Insufficient stock';
     END IF;
@@ -66,6 +70,9 @@ BEGIN
     WHERE order_id=p_order_id;
 
     SET p_new_order_total=v_subtotal-v_discount;
+    UPDATE customers
+    SET total_spent=GREATEST(0,total_spent+(p_new_order_total-COALESCE(v_old_total,0.00)))
+    WHERE customer_id=v_customer_id;
     COMMIT;
 END//
 
@@ -78,6 +85,7 @@ BEGIN
     DECLARE v_status ENUM('PENDING','CONFIRMED','CANCELLED');
     DECLARE v_customer_id INT;
     DECLARE v_order_total DECIMAL(12,2);
+    DECLARE v_row_count INT DEFAULT 0;
     DECLARE v_sqlstate VARCHAR(5) DEFAULT '00000';
     DECLARE v_err_msg VARCHAR(255) DEFAULT '';
 
@@ -92,12 +100,13 @@ BEGIN
 
     SET p_items_restored=0;
     START TRANSACTION;
+    SELECT COUNT(*) INTO v_row_count FROM orders WHERE order_id=p_order_id;
+    IF v_row_count=0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Order not found';
+    END IF;
     SELECT status,customer_id,total_amount
     INTO v_status,v_customer_id,v_order_total
     FROM orders WHERE order_id=p_order_id FOR UPDATE;
-    IF v_status IS NULL THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Order not found';
-    END IF;
     IF v_status='CANCELLED' THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Order is already cancelled';
     END IF;
