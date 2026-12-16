@@ -43,20 +43,24 @@ BEGIN
     SELECT COUNT(*) INTO v_count FROM `USER` WHERE StudentID=p_buyer_id;
     IF v_count=0 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Buyer does not exist'; END IF;
 
+    SELECT COUNT(*) INTO v_count FROM LISTING WHERE ListingID=p_listing_id;
+    IF v_count=0 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Listing does not exist'; END IF;
     SELECT SellerID,BasePrice,ListingType,Status
       INTO v_seller_id,v_price,v_listing_type,v_listing_status
     FROM LISTING WHERE ListingID=p_listing_id FOR UPDATE;
-    IF v_seller_id IS NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Listing does not exist'; END IF;
     IF v_seller_id=p_buyer_id THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='A user cannot buy their own listing'; END IF;
     IF v_listing_status<>'Active' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Listing is not available'; END IF;
 
+    SELECT COUNT(*) INTO v_count FROM PICKUP_SLOT
+    WHERE LocationID=p_location_id AND SlotID=p_slot_id;
+    IF v_count=0 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Pickup slot does not exist'; END IF;
     SELECT IsBooked INTO v_slot_booked
     FROM PICKUP_SLOT WHERE LocationID=p_location_id AND SlotID=p_slot_id FOR UPDATE;
-    IF v_slot_booked IS NULL OR v_slot_booked=TRUE THEN
+    IF v_slot_booked=TRUE THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Pickup slot does not exist or is already booked';
     END IF;
 
-    SELECT COALESCE(MarketplaceTier,'STANDARD') INTO v_tier
+    SELECT COALESCE(MAX(MarketplaceTier),'STANDARD') INTO v_tier
     FROM USER_MARKETPLACE_PROFILE WHERE UserID=p_buyer_id;
     SET v_discount=fn_calculate_marketplace_tier_discount(v_price,v_tier);
     SET v_final_amount=ROUND(v_price-v_discount,2);
@@ -107,16 +111,17 @@ BEGIN
 
     SET p_result='CANCELLATION_FAILED';
     START TRANSACTION;
+    SELECT COUNT(*) INTO @transaction_exists
+    FROM `TRANSACTION` WHERE TransactionID=p_transaction_id;
+    IF @transaction_exists=0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Marketplace transaction not found';
+    END IF;
     SELECT t.ListingID,t.PaymentStatus,l.ListingType
       INTO v_listing_id,v_status,v_listing_type
     FROM `TRANSACTION` t
     JOIN LISTING l ON l.ListingID=t.ListingID
     WHERE t.TransactionID=p_transaction_id
     FOR UPDATE;
-
-    IF v_listing_id IS NULL THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Marketplace transaction not found';
-    END IF;
     IF v_status NOT IN ('Pending','Escrow') THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Only Pending or Escrow transactions can be cancelled';
     END IF;
