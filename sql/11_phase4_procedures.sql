@@ -101,6 +101,7 @@ BEGIN
     DECLARE v_listing_id BIGINT DEFAULT NULL;
     DECLARE v_status VARCHAR(20) DEFAULT NULL;
     DECLARE v_listing_type VARCHAR(10) DEFAULT NULL;
+    DECLARE v_count INT DEFAULT 0;
 
     DECLARE EXIT HANDLER FOR SQLEXCEPTION
     BEGIN
@@ -111,9 +112,9 @@ BEGIN
 
     SET p_result='CANCELLATION_FAILED';
     START TRANSACTION;
-    SELECT COUNT(*) INTO @transaction_exists
+    SELECT COUNT(*) INTO v_count
     FROM `TRANSACTION` WHERE TransactionID=p_transaction_id;
-    IF @transaction_exists=0 THEN
+    IF v_count=0 THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Marketplace transaction not found';
     END IF;
     SELECT t.ListingID,t.PaymentStatus,l.ListingType
